@@ -44,7 +44,7 @@ class SimulationRunner:
             print(f"Error initializing ir-sim: {e}")
             raise
     
-    def run(self):
+    def run(self, grid_df):
         """
         Run ir-sim simulation and yield frames
         
@@ -132,24 +132,4 @@ class SimulationRunner:
                     except:
                         pass
 
-    # Function to take map size as input and 
-    # create a dataframe of grid points on the map for evey 5 pixels
-    # dataframe should also have columns to track if the grid point is 
-    # visited, rescued, has survivor, mapped by which robot etc.
-    def create_grid_dataframe(self, map_width, map_height):
-        import pandas as pd
-        
-        grid_points = []
-        for x in range(0, map_width, 5):
-            for y in range(0, map_height, 5):
-                grid_points.append({
-                    'x': x,
-                    'y': y,
-                    'visited': False,
-                    'rescued': False,
-                    'has_survivor': False,
-                    'mapped_by_robot': None
-                })
-        
-        df = pd.DataFrame(grid_points)
-        return df
+

@@ -44,16 +44,27 @@ def start_simulation():
     robot_count = data.get('robot_count', 1)
     robot_position = data.get('robot_position')
     survivors = data.get('survivors', [])
+
+    # Convert pixel coordinates to meters (assuming 1000x1000 pixel map = 10x10 meters)
+    px_to_m = 100  # 1000 pixels = 1 meter
+    canvas_height = 1000
+    canvas_width = 1000
     
     print(f"Starting simulation: {map_name}, {robot_count} robots, {len(survivors)} survivors")
     
-    # Update configuration
-    config_manager.update_config(
+    # Initialize configuration
+    config_manager.initialize_config(
         map_name=map_name,
         robot_count=robot_count,
         robot_position=robot_position,
-        survivor_positions=survivors
+        survivor_positions=survivors,
+        canvas_height=canvas_height,
+        canvas_width=canvas_width,       
+        px_to_m=px_to_m
     )
+
+    # Initialize grid_df
+    grid_df = config_manager.create_grid_dataframe(canvas_height, canvas_width, px_to_m)
     
     # Initialize simulation runner
     map_path = os.path.join(MAPS_DIR, map_name)
@@ -63,7 +74,7 @@ def start_simulation():
     def generate_frames():
         """Generator for Server-Sent Events stream"""
         try:
-            for frame_data in simulation_runner.run():
+            for frame_data in simulation_runner.run(grid_df):
                 print("Frame status........", frame_data['status'])
                 if frame_data['status'] == 'completed':
                     yield f"data: {json.dumps({'frame': image_base64, 'status': 'completed'})}\n\n"

@@ -1,23 +1,9 @@
 import yaml
 import os
+import pandas as pd
 
 class ConfigManager:
-    """Manages YAML configuration for robot simulation"""
-
-    global canvas_height
-    global canvas_width
-    global map_height
-    global map_width
-    global px_to_m
-
-    # Convert pixel coordinates to meters (assuming 800x600 pixel map = 8x6 meters)
-    px_to_m = 100  # 1000 pixels = 1 meter
-    canvas_height = 1000
-    canvas_width = 1000
-
-    map_height = canvas_height / px_to_m # 6
-    map_width= canvas_width / px_to_m # 8
-    
+    """Manages YAML configuration for robot simulation"""  
 
     def __init__(self, config_path):
         self.config_path = config_path
@@ -35,8 +21,8 @@ class ConfigManager:
         """Create default configuration structure for ir-sim"""
         return {
             'world': {
-                'height': map_height,  # world height in meters
-                'width': map_width,   # world width in meters
+                'height': 10,  # 1000 pixels = 10 meters
+                'width': 10,   # 1000 pixels = 10 meters
                 'step_time': 0.1,  # 10Hz calculate each step
                 'sample_time': 0.1,  # 10Hz for render and data extraction
                 'offset': [0, 0],  # offset of the world on x and y
@@ -45,6 +31,32 @@ class ConfigManager:
             'robot': [],
             'obstacle': []
         }
+    
+    # Function to take map size as input and 
+    # create a dataframe of grid points on the map for evey 5 pixels
+    # dataframe should also have columns to track if the grid point is 
+    # visited, rescued, has survivor, mapped by which robot etc.
+    def create_grid_dataframe(self, canvas_height, canvas_width, px_to_m):
+
+        map_height = canvas_height / px_to_m
+        map_width = canvas_width / px_to_m
+        
+        grid_points = []
+        for x in range(0, map_width, 5):
+            for y in range(0, map_height, 5):
+                grid_points.append({
+                    'x': x,
+                    'y': y,
+                    'visited_by_robot': None,
+                    'targeted_by_robot': None,
+                    'has_survivor': False,
+                    'lidar_mapped_by_robot': None,
+                    'rgb_mapped_by_robot': None,
+                    'cam_mapped_by_robot': None
+                })
+        
+        df = pd.DataFrame(grid_points)
+        return df
     
     def load_config(self):
         """Load configuration from YAML file"""
@@ -56,7 +68,8 @@ class ConfigManager:
         with open(self.config_path, 'w') as f:
             yaml.dump(config, f, default_flow_style=False, sort_keys=False)
     
-    def update_config(self, map_name, robot_count, robot_position, survivor_positions):
+    def initialize_config(self, map_name, robot_count, robot_position, 
+                          survivor_positions, canvas_height, canvas_width, px_to_m):
         """
         Update configuration with simulation parameters in ir-sim format
         
@@ -66,12 +79,16 @@ class ConfigManager:
             robot_position: Dict with x, y coordinates for robot start (in pixels)
             survivor_positions: List of dicts with x, y coordinates for survivors (in pixels)
         """
+
+        map_height = canvas_height / px_to_m
+        map_width = canvas_width / px_to_m
+
         config = self.load_config()
         
         # Update world settings with save_ani to save frames
         config['world'] = {
-            'height': map_height,  # 600 pixels = 6 meters
-            'width': map_width,   # 800 pixels = 8 meters
+            'height': map_height,  # 1000 pixels = 10 meters
+            'width': map_width,   # 1000 pixels = 10 meters
             'step_time': 0.1,
             'sample_time': 0.1,
             'offset': [0, 0],
