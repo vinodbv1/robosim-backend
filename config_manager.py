@@ -11,7 +11,7 @@ class ConfigManager:
     global px_to_m
 
     # Convert pixel coordinates to meters (assuming 800x600 pixel map = 8x6 meters)
-    px_to_m = 100  # 100 pixels = 1 meter
+    px_to_m = 100  # 1000 pixels = 1 meter
     canvas_height = 1000
     canvas_width = 1000
 
@@ -19,8 +19,6 @@ class ConfigManager:
     map_width= canvas_width / px_to_m # 8
     
 
-
-    
     def __init__(self, config_path):
         self.config_path = config_path
         self.ensure_config_exists()
