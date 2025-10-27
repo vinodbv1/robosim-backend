@@ -55,7 +55,7 @@ def start_simulation():
     # Initialize configuration
     config_manager.initialize_config(
         map_name=map_name,
-        robot_count=robot_count,
+        robot_count=1, # setup the first robot only for now
         robot_position=robot_position,
         survivor_positions=survivors,
         canvas_height=canvas_height,
@@ -68,6 +68,8 @@ def start_simulation():
     
     # Initialize simulation runner
     map_path = os.path.join(MAPS_DIR, map_name)
+
+    print("Initializing Simulation Runner...", map_path)
     simulation_runner = SimulationRunner(CONFIG_FILE, map_path)
     simulation_runner.cleanup_frames()
     

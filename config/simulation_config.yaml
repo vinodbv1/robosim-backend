@@ -1,43 +1,57 @@
 world:
   height: 10.0
   width: 10.0
-  step_time: 0.1
-  sample_time: 0.1
+  step_time: 0.2
+  sample_time: 0.5
   offset:
   - 0
   - 0
-  collision_mode: stop
-  obstacle_map: hm3d_1.png
+  collision_mode: unobstructed
+  obstacle_map: cave.png
+  mdownsample: 2
   save_ani: true
 robot:
-- kinematics:
+- id: robot_1
+  kinematics:
     name: diff
   shape:
     name: circle
     radius: 0.15
   state:
-  - 0.9562099601908729
-  - 5.722759747963408
-  - 0
-  goal:
-  - 3.757085233713849
-  - 5.992723629748755
+  - 0.6051049347702779
+  - 6.355303460011344
   - 0
   behavior:
     name: dash
+  arrive_mode: position
+  goal_threshold: 0.15
   color: '#00d9ff'
+  plot:
+    show_goal: true
+    show_trajectory: true
+    show_arrow: true
+    arrow_length: 0.4
+  sensors:
+  - name: lidar2d
+    range_min: 0.1
+    range_max: 5.0
+    angle_range: 2.28
+    number: 180
+    noise: false
+    alpha: 0.2
+  - name: camera_rgb
+    range_min: 0.1
+    range_max: 3.0
+    angle_range: 1.28
+  - name: camera_thermal
+    range_min: 0.1
+    range_max: 2.0
+    angle_range: 6.28
 obstacle:
 - shape:
     name: circle
     radius: 0.1
   state:
-  - 3.757085233713849
-  - 5.992723629748755
-  - 0
-- shape:
-    name: circle
-    radius: 0.1
-  state:
-  - 4.651340592127811
-  - 5.587777807070734
+  - 3.8141803743618827
+  - 7.226545660805446
   - 0

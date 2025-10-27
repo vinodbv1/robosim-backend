@@ -1,6 +1,7 @@
 import yaml
 import os
 import pandas as pd
+import numpy as np
 
 class ConfigManager:
     """Manages YAML configuration for robot simulation"""  
@@ -33,29 +34,55 @@ class ConfigManager:
         }
     
     # Function to take map size as input and 
-    # create a dataframe of grid points on the map for evey 5 pixels
+    # create a dataframe of grid points on the map for every 0.5 meters
     # dataframe should also have columns to track if the grid point is 
     # visited, rescued, has survivor, mapped by which robot etc.
-    def create_grid_dataframe(self, canvas_height, canvas_width, px_to_m):
 
-        map_height = canvas_height / px_to_m
-        map_width = canvas_width / px_to_m
+    def create_grid_dataframe(self, canvas_height, canvas_width, px_to_m):
+        # """
+        # Create a DataFrame representing a grid-based map for a robot rescue simulation.
         
-        grid_points = []
-        for x in range(0, map_width, 5):
-            for y in range(0, map_height, 5):
-                grid_points.append({
-                    'x': x,
-                    'y': y,
-                    'visited_by_robot': None,
-                    'targeted_by_robot': None,
-                    'has_survivor': False,
-                    'lidar_mapped_by_robot': None,
-                    'rgb_mapped_by_robot': None,
-                    'cam_mapped_by_robot': None
-                })
+        # Parameters:
+        # -----------
+        # map_width_m : float
+        #     Width of the map in meters.
+        # map_height_m : float
+        #     Height of the map in meters.
+        # grid_resolution : float, optional (default=0.5)
+        #     Spacing between grid points in meters.
         
-        df = pd.DataFrame(grid_points)
+        # Returns:
+        # --------
+        # pd.DataFrame
+        #     A DataFrame containing grid points with additional tracking columns:
+        #     - 'x', 'y': coordinates of the grid point
+        #     - 'visited': whether the grid point has been visited (default False)
+        #     - 'rescued': whether a survivor has been rescued at this point (default False)
+        #     - 'has_survivor': whether there is a survivor at this point (default False)
+        #     - 'mapped_by': which robot mapped this point (default None)
+        # """
+
+        # convert canvas size in pixels to meters in int for grid creation
+        map_height_m = int(canvas_height / px_to_m)
+        map_width_m = int(canvas_width / px_to_m)
+        grid_resolution = 0.5  # meters
+        
+        # Generate evenly spaced coordinates
+        x_coords = np.arange(grid_resolution, map_width_m, grid_resolution)
+        y_coords = np.arange(grid_resolution, map_height_m, grid_resolution)
+        
+        # Create all possible grid points
+        grid_points = [(x, y) for x in x_coords for y in y_coords]
+        
+        # Create the DataFrame
+        df = pd.DataFrame(grid_points, columns=['x', 'y'])
+        
+        # Add tracking columns
+        df['visited_by_robot'] = None
+        df['survivor_coordinates'] = None
+        df['has_survivor'] = False
+        df['mapped_by_robot'] = None  # could later store robot ID or name
+        print(f"Created grid dataframe {(df)} with {len(df)} points")
         return df
     
     def load_config(self):
@@ -89,11 +116,12 @@ class ConfigManager:
         config['world'] = {
             'height': map_height,  # 1000 pixels = 10 meters
             'width': map_width,   # 1000 pixels = 10 meters
-            'step_time': 0.1,
-            'sample_time': 0.1,
+            'step_time': 0.2,
+            'sample_time': 0.5,
             'offset': [0, 0],
-            'collision_mode': 'stop',
+            'collision_mode': 'unobstructed', #'stop',
             'obstacle_map': map_name,
+            'mdownsample': 2,
             'save_ani': True  # Enable animation frame saving
         }
         
@@ -110,14 +138,29 @@ class ConfigManager:
             goal_y = (canvas_height - float(survivor_positions[0]['y'])) / px_to_m if survivor_positions else start_y  # Invert Y axis
             
             robot = {
+                'id': f'robot_{i+1}',
                 'kinematics': {'name': 'diff'},  # differential drive
                 'shape': {'name': 'circle', 'radius': 0.15},  # 15 pixels = 0.15 meters
                 'state': [start_x+i*0.1, start_y+i*0.1, 0],  # [x, y, theta]
-                'goal': [goal_x, goal_y, 0],  # [x, y, theta]
-                'behavior': {'name': 'dash'},  # move directly toward goal
-                'color': self._get_robot_color(i)
+                # 'goal': [goal_x, goal_y, 0],  #[start_x+i*0.1, start_y+i*0.1, 0], # [goal_x, goal_y, 0],  # [x, y, theta]
+                # 'behavior': {'name': 'rvo', 'vxmax': 2.0, 'vymax': 2.0, 'acce': 2.0, 'factor': 1.5},
+                # 'vel_min': [-3, -3.0],
+                # 'vel_max': [3, 3.0],
+                'behavior': {'name': 'dash'}, # move toward to the goal directly
+                'arrive_mode': 'position',
+                'goal_threshold': 0.15,  # 15 pixels = 0.15 meters
+                'color': self._get_robot_color(i),
+                'plot': {'show_goal': True, 'show_trajectory': True, 
+                         'show_arrow': True, 'arrow_length': 0.4},
+                'sensors': []
             }
             robots.append(robot)
+
+            sensors = [{'name': 'lidar2d', 'range_min': 0.1, 'range_max': 5.0,
+                            'angle_range': 2.28, 'number': 180, 'noise': False, 'alpha': 0.2},
+                            {'name': 'camera_rgb', 'range_min': 0.1, 'range_max': 3.0, 'angle_range': 1.28},
+                            {'name': 'camera_thermal', 'range_min': 0.1, 'range_max': 2.0, 'angle_range': 6.28}]
+            robot['sensors'].extend(sensors)
         
         config['robot'] = robots
         
@@ -135,9 +178,30 @@ class ConfigManager:
         # Save updated config
         self.save_config(config)
         
-        print(f"Configuration updated: {robot_count} robots, {len(survivor_positions)} survivors")
+        print(f"Configuration initialized: {robot_count} robots, {len(survivor_positions)} survivors")
         
         return config
+    
+    def update_robot_config(self, robot_index, updates):
+        """
+        Update configuration for a specific robot
+        
+        Args:
+            robot_index: Index of the robot to update
+            updates: Dict of updates to apply
+        """
+        config = self.load_config()
+        
+        if robot_index < len(config['robot']):
+            
+            # apply updates [{ 'goal': [next_goal[0], next_goal[1], 0]}] to robot
+            for update in updates:
+                print(f"Updating robot {robot_index} with {update}")
+                config['robot'][robot_index].update(update)
+
+
+            # config['robot'][robot_index].update(updates)
+            self.save_config(config)
     
     def _get_robot_color(self, index):
         """Get color for robot based on index"""
