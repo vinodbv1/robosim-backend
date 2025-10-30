@@ -2,6 +2,7 @@ import matplotlib
 matplotlib.use('Agg')  # Use non-interactive backend
 import matplotlib.pyplot as plt
 import numpy as np
+import pandas as pd
 from PIL import Image
 import irsim
 import os
@@ -94,7 +95,7 @@ class SimulationRunner:
         plot_df = grid_df.copy()
 
         # Create a color column based on conditions
-        plot_df['color'] = 'grey'  # default color
+        plot_df['color'] = 'whitesmoke'  # default color
         plot_df.loc[plot_df['mapped_by_robot'].notnull(), 'color'] = 'yellow'
         plot_df.loc[plot_df['visited_by_robot'].notnull(), 'color'] = 'red'  # red takes precedence
 
@@ -173,7 +174,7 @@ class SimulationRunner:
         mask = df.apply(lambda row: self.is_point_in_lidar_fov(robot_id, (row['x'], row['y'])), axis=1)
         return df[mask].reset_index(drop=True)
     
-    def rotate_until_detection(self, df, robot_id, max_rotations=10, w=1.0):
+    def rotate_until_detection(self, df, robot_id):
         """
         Rotates the robot on its axis until points are detected in its FOV 
         or until max_rotations is reached.
@@ -185,12 +186,15 @@ class SimulationRunner:
             w (float): Angular velocity (rad/s)
         """
 
+        velocity = np.array([[0], [3]])  # [linear_velocity, angular_velocity]
+        # self.env.robot.vel_max = np.array([[1], [3.0]])
+        max_rotations = 15
+
         for i in range(max_rotations):
 
             print(f"Rotation attempt {i+1}.........&&&&&&&&&&..........&&&&&&&&&&&..........")
             # Rotate in place
-            self.env.robot.set_velocity([0.0, w])
-            self.env.step()
+            self.env.step(velocity)
 
             # Check for points in field of view
             unmapped_in_fov_df = self.filter_points_in_fov(df, robot_id)
@@ -200,16 +204,13 @@ class SimulationRunner:
         else:
             print("No detection after max rotations.%%%%%%%%%%%%%%%%%%%%%%%%%")
 
-        # Stop rotation
-        self.env.robot.set_velocity([0.0, 0.0])
-
-        # return previous goal of the robot to retrace path
-        return [1,9]
+        # return None if no points detected
+        return None
 
 
 
     # Function to assign next goal to robot based on unmapped grid points
-    def assign_next_goal(self, grid_df, robot_index=0):
+    def identify_next_goal(self, grid_df, robots_df):
 
         # Get unmapped points in dataframe
         unmapped_df = self.get_unmapped_grid_points(grid_df)
@@ -221,31 +222,23 @@ class SimulationRunner:
         unmapped_in_fov_df = self.filter_points_in_fov(unmapped_df, 0)
         if unmapped_in_fov_df.empty:
             print("No unmapped grid points in LiDAR FOV.>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>")
-            return self.rotate_until_detection(unmapped_df, 0, max_rotations=10, w=1.0)
+            if self.rotate_until_detection(unmapped_df, 0) is not None:
+                unmapped_in_fov_df = self.filter_points_in_fov(unmapped_df, 0)
+            else:
+                print("No unmapped points detected even after rotation. Assigning previous point.")
+                return None  # or keep previous goal
         
         # Get current robot position
         current_state = self.env.get_robot_state()
         robot_position = current_state[:2]
-        
-        # Find closest unmapped grid point
+
         next_goal = self.get_closest_grid_point(unmapped_in_fov_df, robot_position)
-        # Update goal of robot in yaml using update_config function
-        # self.config_manager.update_robot_config(0,[{ 'goal': [next_goal[0], next_goal[1], 0]}]) 
-        
-        for i, robot in enumerate(self.env.robot_list):
-            # Reset to initial state (you might need to store initial states)
-            robot.set_goal([next_goal[0], next_goal[1], 0])
-
-            # Convert unmapped_df x, y points to list of tuples
-            # points_list = list(zip(unmapped_df['x'], unmapped_df['y']))
-
-        # Update grid_df to mark above point as mapped by robot 0
-        grid_df.loc[(grid_df['x'] == next_goal[0]) & (grid_df['y'] == next_goal[1]), 'mapped_by_robot'] = 0 
+        print("Next goal identified:", next_goal)
         
         return next_goal
 
 
-    def run(self, grid_df):
+    def run(self, grid_df, robots_df):
         """
         Run ir-sim simulation and yield frames
         
@@ -256,30 +249,36 @@ class SimulationRunner:
             yield {'status': 'error', 'message': 'Environment not initialized'}
             return
         
-        step = 0
+        current_step = 0
         max_steps = 3000  # Maximum simulation steps
+        velocity = np.array([[0], [3]])  # [linear_velocity, angular_velocity]
 
-        next_goal = self.assign_next_goal(grid_df, robot_index=0)  
+        next_goal = self.identify_next_goal(grid_df, robots_df)  
 
-        while step < max_steps and not self.stopped:
+        while current_step < max_steps and not self.stopped:
             if self.paused:
                 time.sleep(0.1)
                 continue
             
             try:
 
-                current_state = self.env.get_robot_state()
+                if next_goal is not None:
 
-                print("current_state:", current_state[:2])
+                    goal_threshold = 0.2  # 20 cm threshold
+                    current_state = self.env.get_robot_state()
+                    # print("current_state:", current_state[:2])
 
-                goal_threshold = 0.2  # 20 cm threshold
- 
-                # If current_state is less than or equal to goal_threshold, consider it reached and update visited status 
-                # and also change the color of that point on plot to green using env.draw_points.
-                if math.hypot(current_state[0] - next_goal[0], current_state[1] - next_goal[1]) <= goal_threshold:
-                    grid_df.loc[(grid_df['x'] == next_goal[0]) & (grid_df['y'] == next_goal[1]), 'visited_by_robot'] = 0
+                    for i, robot in enumerate(self.env.robot_list):
+                        # Reset to initial state (you might need to store initial states)
+                        robot.set_goal([next_goal[0], next_goal[1], 0])
 
-                    next_goal = self.assign_next_goal(grid_df, robot_index=0)
+                        # Update grid_df to mark above point as mapped by robot 0
+                        grid_df.loc[(grid_df['x'] == next_goal[0]) & (grid_df['y'] == next_goal[1]), 'mapped_by_robot'] = 0 
+                        print("Next goal assigned to robot:", next_goal)
+                else:
+                    print("No next goal assigned, ending simulation.")
+                    yield {'status': 'completed'}
+                    break
 
                 self.draw_grid_points(grid_df)
 
@@ -289,7 +288,7 @@ class SimulationRunner:
                 self.env.render()
 
                 # Read the saved frame from ir-sim
-                frame_path = os.path.join(self.frame_dir, f'simulation_config_{step+1:03d}.png')
+                frame_path = os.path.join(self.frame_dir, f'simulation_config_{current_step+1:03d}.png')
                 
                 # Wait a bit for file to be written
                 time.sleep(0.02)
@@ -316,8 +315,14 @@ class SimulationRunner:
                     yield {'status': 'completed'}
                     break
 
-                step += 1
+                current_step += 1
                 time.sleep(0.05)  # Control frame rate
+
+                # If current_state is less than or equal to goal_threshold, consider it reached and update visited status 
+                # and also change the color of that point on plot to green using env.draw_points.
+                if math.hypot(current_state[0] - next_goal[0], current_state[1] - next_goal[1]) <= goal_threshold:
+                    grid_df.loc[(grid_df['x'] == next_goal[0]) & (grid_df['y'] == next_goal[1]), 'visited_by_robot'] = 0
+                    next_goal = self.identify_next_goal(grid_df, robots_df)
                 
             except Exception as e:
                 print(f"Error during simulation step: {e}")
@@ -326,7 +331,7 @@ class SimulationRunner:
                 yield {'status': 'error', 'message': str(e)}
                 break
         
-        if step >= max_steps:
+        if current_step >= max_steps:
             print("Simulation completed: Max steps reached")
             yield {'status': 'completed'}
     

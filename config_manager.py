@@ -79,9 +79,11 @@ class ConfigManager:
         
         # Add tracking columns
         df['visited_by_robot'] = None
+        df['visiting_order'] = None  # order in which the point was visited
         df['survivor_coordinates'] = None
         df['has_survivor'] = False
         df['mapped_by_robot'] = None  # could later store robot ID or name
+        df['points_in_fov'] = True  # whether the point is in LiDAR FOV
         print(f"Created grid dataframe {(df)} with {len(df)} points")
         return df
     
@@ -90,13 +92,70 @@ class ConfigManager:
         with open(self.config_path, 'r') as f:
             return yaml.safe_load(f)
     
-    def save_config(self, config):
+    def save_config(self, yaml_config):
         """Save configuration to YAML file"""
         with open(self.config_path, 'w') as f:
-            yaml.dump(config, f, default_flow_style=False, sort_keys=False)
+            yaml.dump(yaml_config, f, default_flow_style=False, sort_keys=False)
+
+    # Function to generate and return array of states for survivors based on input array of positions
+    def generate_survivor_states(self, canvas_height, px_to_m, survivors_coordinates):
+        """
+        Generate survivor states from pixel positions.
+        
+        Args:
+            survivor_positions: List of dicts with x, y coordinates in pixels
+            px_to_m: Conversion factor from pixels to meters
+        """
+
+        survivor_states = []
+        for pos in survivors_coordinates:
+            x_m = float(pos['x']) / px_to_m
+            y_m = canvas_height - float(pos['y']) / px_to_m  # Invert Y axis
+            state = [x_m, y_m, 0]  # Assuming orientation is 0
+            survivor_states.append(state)
+        return survivor_states
     
-    def initialize_config(self, map_name, robot_count, robot_position, 
-                          survivor_positions, canvas_height, canvas_width, px_to_m):
+    # Generate robot states
+    def generate_robot_states(self, canvas_height, px_to_m, robot_count, robot_coordinate):
+        """
+        Generate robot states from pixel positions.
+        
+        Args:
+            robot_positions: List of dicts with x, y coordinates in pixels
+            px_to_m: Conversion factor from pixels to meters
+        """
+        robot_states = []
+        for i in range(robot_count):
+            start_x = float(robot_coordinate['x']) / px_to_m + i*0.2  # Slight offset for multiple robots
+            start_y = (canvas_height - float(robot_coordinate['y'])) / px_to_m + i*0.2 # Invert Y axis and offset
+            state = [start_x, start_y, 0]  # Assuming orientation is 0
+            robot_states.append(state)
+
+        return robot_states
+    
+    # Create a function to return a dataframe for all the robots and their states
+    def create_robots_dataframe(self, no_of_robots, robot_states):
+        """Create a DataFrame representing the robots in the simulation."""
+        
+        # # Create DataFrame
+        # df = pd.DataFrame(no_of_robots, columns=['robot_id'])
+
+        # Create robots dataframe with its ID and states
+        robot_ids = [f'robot_{i+1}' for i in range(no_of_robots)]
+        df = pd.DataFrame({'robot_id': robot_ids, 'initial_state': robot_states})
+
+        # Add additional columns for robot attributes
+        df['current_state'] = None
+        df['next_goal'] = None
+        df['goals_reached'] = None
+        df['survivors_rescued'] = 0
+
+        print(f"Robots DataFrame #######################################:\n{df}")
+        
+        return df
+    
+    def initialize_yaml_config(self, map_name, robot_count, robot_states, 
+                          survivor_states, map_height, map_width):
         """
         Update configuration with simulation parameters in ir-sim format
         
@@ -107,13 +166,10 @@ class ConfigManager:
             survivor_positions: List of dicts with x, y coordinates for survivors (in pixels)
         """
 
-        map_height = canvas_height / px_to_m
-        map_width = canvas_width / px_to_m
-
-        config = self.load_config()
+        yaml_config = self.load_config()
         
         # Update world settings with save_ani to save frames
-        config['world'] = {
+        yaml_config['world'] = {
             'height': map_height,  # 1000 pixels = 10 meters
             'width': map_width,   # 1000 pixels = 10 meters
             'step_time': 0.2,
@@ -127,25 +183,19 @@ class ConfigManager:
         
         # Create robot configurations in ir-sim format
         robots = []
-        for i in range(robot_count):
-            # Convert pixel coordinates to meters (invert Y since canvas Y is top-down)
-            start_x = float(robot_position['x']) / px_to_m
-            start_y = (canvas_height - float(robot_position['y'])) / px_to_m  # Invert Y axis
-            
+        for i in range(robot_count):          
             # For multiple survivors, use first as goal (ir-sim supports single goal per robot)
             # To visit all survivors, we'd need path planning or behavior modification
-            goal_x = float(survivor_positions[0]['x']) / px_to_m if survivor_positions else start_x
-            goal_y = (canvas_height - float(survivor_positions[0]['y'])) / px_to_m if survivor_positions else start_y  # Invert Y axis
-            
+             
             robot = {
                 'id': f'robot_{i+1}',
                 'kinematics': {'name': 'diff'},  # differential drive
-                'shape': {'name': 'circle', 'radius': 0.15},  # 15 pixels = 0.15 meters
-                'state': [start_x+i*0.1, start_y+i*0.1, 0],  # [x, y, theta]
+                'shape': {'name': 'circle', 'radius': 0.10},  # 10 pixels = 0.10 meters
+                'state': robot_states[i],  # [x, y, theta]
                 # 'goal': [goal_x, goal_y, 0],  #[start_x+i*0.1, start_y+i*0.1, 0], # [goal_x, goal_y, 0],  # [x, y, theta]
                 # 'behavior': {'name': 'rvo', 'vxmax': 2.0, 'vymax': 2.0, 'acce': 2.0, 'factor': 1.5},
                 # 'vel_min': [-3, -3.0],
-                # 'vel_max': [3, 3.0],
+                'vel_max': [1, 3.0],
                 'behavior': {'name': 'dash'}, # move toward to the goal directly
                 'arrive_mode': 'position',
                 'goal_threshold': 0.15,  # 15 pixels = 0.15 meters
@@ -162,46 +212,25 @@ class ConfigManager:
                             {'name': 'camera_thermal', 'range_min': 0.1, 'range_max': 2.0, 'angle_range': 6.28}]
             robot['sensors'].extend(sensors)
         
-        config['robot'] = robots
+        yaml_config['robot'] = robots
         
         # Add survivors as obstacles in ir-sim format
         obstacles = []
-        for i, pos in enumerate(survivor_positions):
+        for i, survivor_state in enumerate(survivor_states):
             obstacle = {
                 'shape': {'name': 'circle', 'radius': 0.1},  # 10 pixels = 0.1 meters
-                'state': [float(pos['x']) / px_to_m, (canvas_height - float(pos['y'])) / px_to_m, 0]  # Invert Y axis
+                'state': [float(survivor_state[0]), survivor_state[1], 0]  # Invert Y axis
             }
             obstacles.append(obstacle)
         
-        config['obstacle'] = obstacles
+        yaml_config['obstacle'] = obstacles
         
         # Save updated config
-        self.save_config(config)
+        self.save_config(yaml_config)
         
-        print(f"Configuration initialized: {robot_count} robots, {len(survivor_positions)} survivors")
+        print(f"Configuration initialized: {robot_count} robots, {len(survivor_states)} survivors")
         
-        return config
-    
-    def update_robot_config(self, robot_index, updates):
-        """
-        Update configuration for a specific robot
-        
-        Args:
-            robot_index: Index of the robot to update
-            updates: Dict of updates to apply
-        """
-        config = self.load_config()
-        
-        if robot_index < len(config['robot']):
-            
-            # apply updates [{ 'goal': [next_goal[0], next_goal[1], 0]}] to robot
-            for update in updates:
-                print(f"Updating robot {robot_index} with {update}")
-                config['robot'][robot_index].update(update)
-
-
-            # config['robot'][robot_index].update(updates)
-            self.save_config(config)
+        return yaml_config
     
     def _get_robot_color(self, index):
         """Get color for robot based on index"""

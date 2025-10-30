@@ -41,26 +41,33 @@ def start_simulation():
     
     data = request.json
     map_name = data.get('map_name')
-    robot_count = data.get('robot_count', 1)
-    robot_position = data.get('robot_position')
-    survivors = data.get('survivors', [])
+    robot_count = data.get('robot_count')
+    robot_coordinate = data.get('robot_position')
+    survivors_coordinates = data.get('survivors', [])
 
     # Convert pixel coordinates to meters (assuming 1000x1000 pixel map = 10x10 meters)
     px_to_m = 100  # 1000 pixels = 1 meter
     canvas_height = 1000
     canvas_width = 1000
     
-    print(f"Starting simulation: {map_name}, {robot_count} robots, {len(survivors)} survivors")
+    print(f"Starting simulation: {map_name}, {robot_count} robots, {len(survivors_coordinates)} survivors")
     
+    map_height = canvas_height / px_to_m
+    map_width = canvas_width / px_to_m
+
+    survivor_states = config_manager.generate_survivor_states(canvas_height, px_to_m, survivors_coordinates)
+    robot_states = config_manager.generate_robot_states(canvas_height, px_to_m, robot_count, robot_coordinate)
+
+    robots_df = config_manager.create_robots_dataframe(robot_count, robot_states)
+
     # Initialize configuration
-    config_manager.initialize_config(
+    config_manager.initialize_yaml_config(
         map_name=map_name,
-        robot_count=1, # setup the first robot only for now
-        robot_position=robot_position,
-        survivor_positions=survivors,
-        canvas_height=canvas_height,
-        canvas_width=canvas_width,       
-        px_to_m=px_to_m
+        robot_count=robot_count,
+        robot_states=robot_states,
+        survivor_states=survivor_states,
+        map_height=map_height,
+        map_width=map_width
     )
 
     # Initialize grid_df
@@ -76,7 +83,7 @@ def start_simulation():
     def generate_frames():
         """Generator for Server-Sent Events stream"""
         try:
-            for frame_data in simulation_runner.run(grid_df):
+            for frame_data in simulation_runner.run(grid_df, robots_df):
                 print("Frame status........", frame_data['status'])
                 if frame_data['status'] == 'completed':
                     yield f"data: {json.dumps({'frame': image_base64, 'status': 'completed'})}\n\n"
