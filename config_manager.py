@@ -110,7 +110,7 @@ class ConfigManager:
         survivor_states = []
         for pos in survivors_coordinates:
             x_m = float(pos['x']) / px_to_m
-            y_m = canvas_height - float(pos['y']) / px_to_m  # Invert Y axis
+            y_m = (canvas_height - float(pos['y'])) / px_to_m  # Invert Y axis
             state = [x_m, y_m, 0]  # Assuming orientation is 0
             survivor_states.append(state)
         return survivor_states
@@ -141,7 +141,7 @@ class ConfigManager:
         # df = pd.DataFrame(no_of_robots, columns=['robot_id'])
 
         # Create robots dataframe with its ID and states
-        robot_ids = [f'robot_{i+1}' for i in range(no_of_robots)]
+        robot_ids = [f'robot_{i}' for i in range(no_of_robots)]
         df = pd.DataFrame({'robot_id': robot_ids, 'initial_state': robot_states})
 
         # Add additional columns for robot attributes
@@ -150,7 +150,7 @@ class ConfigManager:
         df['goals_reached'] = None
         df['survivors_rescued'] = 0
 
-        print(f"Robots DataFrame #######################################:\n{df}")
+        # print(f"Robots DataFrame #######################################:\n{df}")
         
         return df
     
@@ -177,6 +177,7 @@ class ConfigManager:
             'offset': [0, 0],
             'collision_mode': 'unobstructed', #'stop',
             'obstacle_map': map_name,
+            'zorder': 2,
             'mdownsample': 2,
             'save_ani': True  # Enable animation frame saving
         }
@@ -218,8 +219,9 @@ class ConfigManager:
         obstacles = []
         for i, survivor_state in enumerate(survivor_states):
             obstacle = {
-                'shape': {'name': 'circle', 'radius': 0.1},  # 10 pixels = 0.1 meters
-                'state': [float(survivor_state[0]), survivor_state[1], 0]  # Invert Y axis
+                'shape': {'name': 'human', 'random_shape': True,  'avg_radius_range': [0.2, 0.2], 'irregularity_range': [0, 0.4], 'spikeyness_range': [0, 0.4], 'num_vertices_range': [3, 6]}, 
+                'state': [float(survivor_state[0]), survivor_state[1], 0],  # Invert Y axis
+                'color': '#ff00ff',  # magenta for survivor
             }
             obstacles.append(obstacle)
         

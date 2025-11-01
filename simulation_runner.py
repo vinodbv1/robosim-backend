@@ -66,7 +66,7 @@ class SimulationRunner:
         return unmapped_df
     
     # function to find grid point closest to the robot's current position using grid_df and robot position
-    def get_closest_grid_point(self, grid_df, robot_position):
+    def get_closest_grid_point(self, grid_df, current_state):
         """
         Find the closest grid point to the robot's current position.
         
@@ -77,14 +77,14 @@ class SimulationRunner:
         Returns:
             tuple: Closest grid point coordinates (x, y).
         """
-        robot_x, robot_y = robot_position
+        robot_x, robot_y = current_state[:2]
         distances = np.sqrt((grid_df['x'] - robot_x) ** 2 + (grid_df['y'] - robot_y) ** 2)
         closest_index = distances.idxmin()
 
         # Get the closest point coordinates
         # closest_point = (grid_df.at[closest_index, 'x'], grid_df.at[closest_index, 'y'])
         closest_x, closest_y = grid_df.loc[closest_index, ["x", "y"]]
-        closest_point = (float(closest_x), float(closest_y))
+        closest_point = [float(closest_x), float(closest_y), 0]
 
         # closest_point = [grid_df.at[closest_index, 'x'], grid_df.at[closest_index, 'y']]
         print("Closest point found:", closest_point)
@@ -105,6 +105,7 @@ class SimulationRunner:
             s=10,
             c=plot_df['color'].values.tolist(),
             marker='o',
+            zorder=1,
             alpha=0.5
         )
 
@@ -121,7 +122,7 @@ class SimulationRunner:
         small_eps = 1e-6
 
         # get pose
-        state = self.env.get_robot_state()
+        state = self.env.robot_list[robot_id].state
         x_r, y_r, theta_r = state.flatten()
 
         # get lidar offset
@@ -169,7 +170,7 @@ class SimulationRunner:
         return True
     
     # Function to filter points in a dataframe which are within FOV
-    def filter_points_in_fov(self, df, robot_id):
+    def df_filter_points_in_fov(self, df, robot_id):
 
         mask = df.apply(lambda row: self.is_point_in_lidar_fov(robot_id, (row['x'], row['y'])), axis=1)
         return df[mask].reset_index(drop=True)
@@ -197,7 +198,7 @@ class SimulationRunner:
             self.env.step(velocity)
 
             # Check for points in field of view
-            unmapped_in_fov_df = self.filter_points_in_fov(df, robot_id)
+            unmapped_in_fov_df = self.df_filter_points_in_fov(df, robot_id)
             if unmapped_in_fov_df.empty is False:
                 print(f"Detection found at rotation {i+1}%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%")
                 return unmapped_in_fov_df
@@ -210,30 +211,24 @@ class SimulationRunner:
 
 
     # Function to assign next goal to robot based on unmapped grid points
-    def identify_next_goal(self, grid_df, robots_df):
+    def identify_next_goal(self, grid_df, robot_id):
 
-        # Get unmapped points in dataframe
         unmapped_df = self.get_unmapped_grid_points(grid_df)
         if unmapped_df.empty:
             print("No unmapped grid points left.")
-            return None
-        
+            return None, None
+            
         # Get points wihin LiDAR FOV
-        unmapped_in_fov_df = self.filter_points_in_fov(unmapped_df, 0)
+        unmapped_in_fov_df = self.df_filter_points_in_fov(unmapped_df, robot_id)
         if unmapped_in_fov_df.empty:
-            print("No unmapped grid points in LiDAR FOV.>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>")
-            if self.rotate_until_detection(unmapped_df, 0) is not None:
-                unmapped_in_fov_df = self.filter_points_in_fov(unmapped_df, 0)
-            else:
-                print("No unmapped points detected even after rotation. Assigning previous point.")
-                return None  # or keep previous goal
-        
-        # Get current robot position
-        current_state = self.env.get_robot_state()
-        robot_position = current_state[:2]
+            print("No unmapped grid points in LiDAR FOV. assigning rotation to find points.>>>>>>>>>>>>>>>>>>>")
+            next_goal = None
+        else:  
+            # Get current robot position
+            current_state = self.env.robot_list[robot_id].state
+            next_goal = self.get_closest_grid_point(unmapped_in_fov_df, current_state)
 
-        next_goal = self.get_closest_grid_point(unmapped_in_fov_df, robot_position)
-        print("Next goal identified:", next_goal)
+            print("Next goal identified:", next_goal, "current state:", current_state)
         
         return next_goal
 
@@ -252,8 +247,24 @@ class SimulationRunner:
         current_step = 0
         max_steps = 3000  # Maximum simulation steps
         velocity = np.array([[0], [3]])  # [linear_velocity, angular_velocity]
+        goal_threshold = 0.2  # 20 cm threshold
 
-        next_goal = self.identify_next_goal(grid_df, robots_df)  
+        next_goal_array = []
+        rotation_id_array = []
+
+        # interate through each robot of robots_df and assign next goal
+        for i, robot in enumerate(self.env.robot_list):
+            next_goal_array.append(self.identify_next_goal(grid_df, i))
+
+            if next_goal_array[i] is None:
+                # Append i to rotation_id_array to indicate rotation needed
+                rotation_id_array.append(i)
+                # robot.set_goal(None)  # Clear current goal
+                print("1. No next goal assigned to robot", {i}, "rotating to find points.")
+            else:
+                grid_df.loc[(grid_df['x'] == next_goal_array[i][0]) & (grid_df['y'] == next_goal_array[i][1]), 'mapped_by_robot'] = 0 
+                print("1. Next goal assigned to robot:",{i}, next_goal_array[i])
+                robot.set_goal(next_goal_array[i])
 
         while current_step < max_steps and not self.stopped:
             if self.paused:
@@ -262,30 +273,60 @@ class SimulationRunner:
             
             try:
 
-                if next_goal is not None:
+                # if next_goal is not None:
+                #     print("Continuing to next goal:", next_goal_array)
+                # else:
+                #     print("No next goal assigned, ending simulation.")
+                #     yield {'status': 'completed'}
+                #     break
 
-                    goal_threshold = 0.2  # 20 cm threshold
-                    current_state = self.env.get_robot_state()
-                    # print("current_state:", current_state[:2])
+                # self.draw_grid_points(grid_df)
 
-                    for i, robot in enumerate(self.env.robot_list):
-                        # Reset to initial state (you might need to store initial states)
-                        robot.set_goal([next_goal[0], next_goal[1], 0])
-
-                        # Update grid_df to mark above point as mapped by robot 0
-                        grid_df.loc[(grid_df['x'] == next_goal[0]) & (grid_df['y'] == next_goal[1]), 'mapped_by_robot'] = 0 
-                        print("Next goal assigned to robot:", next_goal)
-                else:
-                    print("No next goal assigned, ending simulation.")
-                    yield {'status': 'completed'}
-                    break
-
-                self.draw_grid_points(grid_df)
+                # print("rotation_id_array:", rotation_id_array)
+                # print("current goal of robot", self.env.robot_list[0].goal)
 
                 # Step the ir-sim environment (this saves frame automatically)
-                self.env.step()
+                self.env.step(velocity, action_id=rotation_id_array)
+                # self.env.step()
 
                 self.env.render()
+
+                rotation_id_array = []
+
+                for i, robot in enumerate(self.env.robot_list):
+
+                    current_state = self.env.robot_list[i].state
+
+                    print(f"next goal for robot {i} with current state {np.array(current_state[:2]).flatten()} is {next_goal_array[i]}")
+
+                    if next_goal_array[i] is None:
+                        next_goal_array[i] = self.identify_next_goal(grid_df, i)
+                        if next_goal_array[i] is None:
+                            # Append i to rotation_id_array to indicate rotation needed
+                            rotation_id_array.append(i)
+                            # robot.set_goal(None)  # Clear current goal
+                            print("2. No next goal assigned", i, "rotating to find points.")
+                        else:
+                            grid_df.loc[(grid_df['x'] == next_goal_array[i][0]) & (grid_df['y'] == next_goal_array[i][1]), 'mapped_by_robot'] = 0 
+                            print("2. Next goal assigned to robot:", i, next_goal_array[i])
+                            robot.set_goal(next_goal_array[i])
+                    else:
+                        # If current_state is less than or equal to goal_threshold, consider it reached and update visited status 
+                        # and also change the color of that point on plot to green using env.draw_points.
+                        if math.hypot(current_state[0] - next_goal_array[i][0], current_state[1] - next_goal_array[i][1]) <= goal_threshold:
+                            grid_df.loc[(grid_df['x'] == next_goal_array[i][0]) & (grid_df['y'] == next_goal_array[i][1]), 'visited_by_robot'] = 0
+                            print("Goal", grid_df['x'], grid_df['y'], "reached by robot:", i, "Updating visited status.")
+                            next_goal_array[i] = self.identify_next_goal(grid_df, i)
+                            # robot.set_goal([next_goal_array[i]])
+                            if next_goal_array[i] is None:
+                                # Append i to rotation_id_array to indicate rotation needed
+                                rotation_id_array.append(i)
+                                # robot.set_goal(None)  # Clear current goal
+                                print("3. No next goal assigned", i, "rotating to find points.")
+                            else:
+                                grid_df.loc[(grid_df['x'] == next_goal_array[i][0]) & (grid_df['y'] == next_goal_array[i][1]), 'mapped_by_robot'] = 0 
+                                print("3. Next goal assigned to robot:", i, next_goal_array[i])
+                                robot.set_goal(next_goal_array[i])
 
                 # Read the saved frame from ir-sim
                 frame_path = os.path.join(self.frame_dir, f'simulation_config_{current_step+1:03d}.png')
@@ -317,12 +358,6 @@ class SimulationRunner:
 
                 current_step += 1
                 time.sleep(0.05)  # Control frame rate
-
-                # If current_state is less than or equal to goal_threshold, consider it reached and update visited status 
-                # and also change the color of that point on plot to green using env.draw_points.
-                if math.hypot(current_state[0] - next_goal[0], current_state[1] - next_goal[1]) <= goal_threshold:
-                    grid_df.loc[(grid_df['x'] == next_goal[0]) & (grid_df['y'] == next_goal[1]), 'visited_by_robot'] = 0
-                    next_goal = self.identify_next_goal(grid_df, robots_df)
                 
             except Exception as e:
                 print(f"Error during simulation step: {e}")
