@@ -27,41 +27,35 @@ class ConfigManager:
                 'step_time': 0.1,  # 10Hz calculate each step
                 'sample_time': 0.1,  # 10Hz for render and data extraction
                 'offset': [0, 0],  # offset of the world on x and y
-                'collision_mode': 'stop'  # 'stop', 'unobstructed', 'unobstructed_obstacles'
+                'collision_mode': 'unobstructed'  # 'stop', 'unobstructed', 'unobstructed_obstacles'
             },
             'robot': [],
             'obstacle': []
         }
     
-    # Function to take map size as input and 
-    # create a dataframe of grid points on the map for every 0.5 meters
-    # dataframe should also have columns to track if the grid point is 
-    # visited, rescued, has survivor, mapped by which robot etc.
-
     def create_grid_dataframe(self, canvas_height, canvas_width, px_to_m):
-        # """
-        # Create a DataFrame representing a grid-based map for a robot rescue simulation.
+        """
+        Create a DataFrame representing a grid-based map for a robot rescue simulation.
+        Now only tracks 'mapped_by_robot' - removes 'visited_by_robot' concept.
         
-        # Parameters:
-        # -----------
-        # map_width_m : float
-        #     Width of the map in meters.
-        # map_height_m : float
-        #     Height of the map in meters.
-        # grid_resolution : float, optional (default=0.5)
-        #     Spacing between grid points in meters.
+        Parameters:
+        -----------
+        canvas_height : int
+            Height of the canvas in pixels.
+        canvas_width : int
+            Width of the canvas in pixels.
+        px_to_m : float
+            Conversion factor from pixels to meters.
         
-        # Returns:
-        # --------
-        # pd.DataFrame
-        #     A DataFrame containing grid points with additional tracking columns:
-        #     - 'x', 'y': coordinates of the grid point
-        #     - 'visited': whether the grid point has been visited (default False)
-        #     - 'rescued': whether a survivor has been rescued at this point (default False)
-        #     - 'has_survivor': whether there is a survivor at this point (default False)
-        #     - 'mapped_by': which robot mapped this point (default None)
-        # """
-
+        Returns:
+        --------
+        pd.DataFrame
+            A DataFrame containing grid points with tracking columns:
+            - 'x', 'y': coordinates of the grid point
+            - 'has_survivor': whether there is a survivor at this point (default False)
+            - 'mapped_by_robot': which robot mapped this point (default None)
+            - 'points_in_fov': whether the point is in LiDAR FOV (default True)
+        """
         # convert canvas size in pixels to meters in int for grid creation
         map_height_m = int(canvas_height / px_to_m)
         map_width_m = int(canvas_width / px_to_m)
@@ -77,14 +71,13 @@ class ConfigManager:
         # Create the DataFrame
         df = pd.DataFrame(grid_points, columns=['x', 'y'])
         
-        # Add tracking columns
-        df['visited_by_robot'] = None
-        df['visiting_order'] = None  # order in which the point was visited
+        # Add tracking columns - REMOVED visited_by_robot and visiting_order
         df['survivor_coordinates'] = None
         df['has_survivor'] = False
-        df['mapped_by_robot'] = None  # could later store robot ID or name
+        df['mapped_by_robot'] = None  # Only track mapping, not visiting
         df['points_in_fov'] = True  # whether the point is in LiDAR FOV
-        print(f"Created grid dataframe {(df)} with {len(df)} points")
+        
+        print(f"Created grid dataframe with {len(df)} points (removed visited_by_robot concept)")
         return df
     
     def load_config(self):
@@ -97,7 +90,6 @@ class ConfigManager:
         with open(self.config_path, 'w') as f:
             yaml.dump(yaml_config, f, default_flow_style=False, sort_keys=False)
 
-    # Function to generate and return array of states for survivors based on input array of positions
     def generate_survivor_states(self, canvas_height, px_to_m, survivors_coordinates):
         """
         Generate survivor states from pixel positions.
@@ -106,7 +98,6 @@ class ConfigManager:
             survivor_positions: List of dicts with x, y coordinates in pixels
             px_to_m: Conversion factor from pixels to meters
         """
-
         survivor_states = []
         for pos in survivors_coordinates:
             x_m = float(pos['x']) / px_to_m
@@ -115,7 +106,6 @@ class ConfigManager:
             survivor_states.append(state)
         return survivor_states
     
-    # Generate robot states
     def generate_robot_states(self, canvas_height, px_to_m, robot_count, robot_coordinate):
         """
         Generate robot states from pixel positions.
@@ -130,16 +120,10 @@ class ConfigManager:
             start_y = (canvas_height - float(robot_coordinate['y'])) / px_to_m + i*0.2 # Invert Y axis and offset
             state = [start_x, start_y, 0]  # Assuming orientation is 0
             robot_states.append(state)
-
         return robot_states
     
-    # Create a function to return a dataframe for all the robots and their states
     def create_robots_dataframe(self, no_of_robots, robot_states):
         """Create a DataFrame representing the robots in the simulation."""
-        
-        # # Create DataFrame
-        # df = pd.DataFrame(no_of_robots, columns=['robot_id'])
-
         # Create robots dataframe with its ID and states
         robot_ids = [f'robot_{i}' for i in range(no_of_robots)]
         df = pd.DataFrame({'robot_id': robot_ids, 'initial_state': robot_states})
@@ -149,8 +133,6 @@ class ConfigManager:
         df['next_goal'] = None
         df['goals_reached'] = None
         df['survivors_rescued'] = 0
-
-        # print(f"Robots DataFrame #######################################:\n{df}")
         
         return df
     
@@ -165,7 +147,6 @@ class ConfigManager:
             robot_position: Dict with x, y coordinates for robot start (in pixels)
             survivor_positions: List of dicts with x, y coordinates for survivors (in pixels)
         """
-
         yaml_config = self.load_config()
         
         # Update world settings with save_ani to save frames
@@ -175,9 +156,9 @@ class ConfigManager:
             'step_time': 0.2,
             'sample_time': 0.5,
             'offset': [0, 0],
-            'collision_mode': 'unobstructed', #'stop',
+            'collision_mode': 'unobstructed',  # Changed from 'unobstructed' to 'stop'
             'obstacle_map': map_name,
-            'zorder': 2,
+            'zorder': 0,
             'mdownsample': 2,
             'save_ani': True  # Enable animation frame saving
         }
@@ -185,19 +166,12 @@ class ConfigManager:
         # Create robot configurations in ir-sim format
         robots = []
         for i in range(robot_count):          
-            # For multiple survivors, use first as goal (ir-sim supports single goal per robot)
-            # To visit all survivors, we'd need path planning or behavior modification
-             
             robot = {
                 'id': f'robot_{i+1}',
                 'kinematics': {'name': 'diff'},  # differential drive
                 'shape': {'name': 'circle', 'radius': 0.10},  # 10 pixels = 0.10 meters
                 'state': robot_states[i],  # [x, y, theta]
-                # 'goal': [goal_x, goal_y, 0],  #[start_x+i*0.1, start_y+i*0.1, 0], # [goal_x, goal_y, 0],  # [x, y, theta]
-                # 'behavior': {'name': 'rvo', 'vxmax': 2.0, 'vymax': 2.0, 'acce': 2.0, 'factor': 1.5},
-                # 'vel_min': [-3, -3.0],
-                'vel_max': [1, 3.0],
-                'behavior': {'name': 'dash'}, # move toward to the goal directly
+                'vel_max': [5.0, 15.0],
                 'arrive_mode': 'position',
                 'goal_threshold': 0.15,  # 15 pixels = 0.15 meters
                 'color': self._get_robot_color(i),

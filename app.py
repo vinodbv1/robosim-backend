@@ -4,15 +4,19 @@ import os
 import json
 import time
 import base64
+import traceback
 from io import BytesIO
 from config_manager import ConfigManager
 from simulation_runner import SimulationRunner
+# from enhanced_simulation_runner import EnhancedSimulationRunner
 
 app = Flask(__name__)
 CORS(app)
 
 MAPS_DIR = os.path.join(os.path.dirname(__file__), 'maps')
 CONFIG_FILE = os.path.join(os.path.dirname(__file__), 'config', 'simulation_config.yaml')
+print("Config file path:", CONFIG_FILE)
+print("Maps directory path:", MAPS_DIR)
 
 config_manager = ConfigManager(CONFIG_FILE)
 simulation_runner = None
@@ -83,28 +87,65 @@ def start_simulation():
     def generate_frames():
         """Generator for Server-Sent Events stream"""
         try:
-            for frame_data in simulation_runner.run(grid_df, robots_df):
+            for frame_data in simulation_runner.run(grid_df, robots_df, exploration_strategy="farthest_in_fov"):
                 print("Frame status........", frame_data['status'])
+                
                 if frame_data['status'] == 'completed':
-                    yield f"data: {json.dumps({'frame': image_base64, 'status': 'completed'})}\n\n"
+                    # Create a completion frame if there's frame data, otherwise send status only
+                    if 'frame' in frame_data and frame_data['frame']:
+                        image_base64 = base64.b64encode(frame_data['frame']).decode()
+                        yield f"data: {json.dumps({'frame': image_base64, 'status': 'completed'})}\n\n"
+                    else:
+                        yield f"data: {json.dumps({'status': 'completed', 'message': 'Simulation completed successfully'})}\n\n"
                     break
-                elif frame_data['status'] == 'error':
-                    yield f"data: {json.dumps({'error': frame_data.get('message', 'Unknown error')})}\n\n"
-                    break
-                else:
-                    # frame_data['frame'] is already image bytes
-                    image_base64 = base64.b64encode(frame_data['frame']).decode()
                     
-                    yield f"data: {json.dumps({'frame': image_base64})}\n\n"
-                    time.sleep(0.05)  # Control frame rate (~20 FPS)
+                elif frame_data['status'] == 'error':
+                    error_message = frame_data.get('message', 'Unknown simulation error')
+                    print(f"Simulation error: {error_message}")
+                    yield f"data: {json.dumps({'error': error_message, 'status': 'error'})}\n\n"
+                    break
+                    
+                elif frame_data['status'] == 'running':
+                    # Normal frame data
+                    if 'frame' in frame_data and frame_data['frame']:
+                        try:
+                            image_base64 = base64.b64encode(frame_data['frame']).decode()
+                            response_data = {'frame': image_base64, 'status': 'running'}
+                            
+                            # Include step information if available
+                            if 'step' in frame_data:
+                                response_data['step'] = frame_data['step']
+                                
+                            yield f"data: {json.dumps(response_data)}\n\n"
+                            
+                        except Exception as frame_error:
+                            print(f"Error processing frame: {frame_error}")
+                            yield f"data: {json.dumps({'error': f'Frame processing error: {str(frame_error)}'})}\n\n"
+                            break
+                    else:
+                        print("Warning: No frame data in running status")
+                        
+                time.sleep(0.05)  # Control frame rate (~20 FPS)
+                
         except Exception as e:
             print(f"Error in simulation: {e}")
-            yield f"data: {json.dumps({'error': str(e)})}\n\n"
-        # finally:
-        #     if simulation_runner:
-        #         simulation_runner.cleanup()
+            print("Full traceback:")
+            traceback.print_exc()
+            yield f"data: {json.dumps({'error': f'Simulation error: {str(e)}'})}\n\n"
+        
+        finally:
+            print("Simulation stream ended")
+            # Optional: cleanup can be done here if needed
+            # if simulation_runner:
+            #     simulation_runner.cleanup()
     
-    return Response(generate_frames(), mimetype='text/event-stream')
+    return Response(generate_frames(), 
+                   mimetype='text/event-stream',
+                   headers={
+                       'Cache-Control': 'no-cache',
+                       'Connection': 'keep-alive',
+                       'Access-Control-Allow-Origin': '*'
+                   })
 
 @app.route('/api/pause-simulation', methods=['POST'])
 def pause_simulation():
